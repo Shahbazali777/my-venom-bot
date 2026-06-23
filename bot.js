@@ -5,9 +5,10 @@ const {
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const express = require('express');
+const readline = require('readline');
 
 const app = express();
-const PORT = process.env.PORT || 8080;
+const PORT = process.env.PORT || 5000;
 
 // Cloud Server Keep-Alive Ping
 app.get('/', (req, res) => {
@@ -77,13 +78,22 @@ async function startBot(configNumber) {
         const isGroup = chat.endsWith('@g.us');
         
         let body = msg.message.conversation || 
-                     msg.message.extendedTextMessage?.text || 
-                     msg.message.imageMessage?.caption || 
-                     msg.message.videoMessage?.caption || '';
+                   msg.message.extendedTextMessage?.text || 
+                   msg.message.imageMessage?.caption || 
+                   msg.message.videoMessage?.caption || '';
 
         body = body.trim().toLowerCase();
 
         if (body) console.log(`📩 [LOG] Message in ${chat}: "${body}"`);
+
+        // 1. ✨ AUTO REACTION FEATURE (Har naye message par ❤️)
+        if (!msg.key.fromMe) {
+            try {
+                await sock.sendMessage(chat, {
+                    react: { text: '❤️', key: msg.key }
+                });
+            } catch (err) { console.log("Reaction Error:", err); }
+        }
 
         if (body === 'active') {
             isBotActive = true;
@@ -112,6 +122,41 @@ async function startBot(configNumber) {
                 }
                 await sock.sendMessage(chat, { text: mentionText, mentions: mentions });
             } catch (err) { console.log(err); }
+            return;
+        }
+
+        // 2. 🥾 .kick COMMAND (REPLY TO TARGET MESSAGE)
+        if (isGroup && body === '.kick') {
+            try {
+                const quotedMessage = msg.message.extendedTextMessage?.contextInfo;
+                const targetUser = quotedMessage?.participant;
+
+                if (!targetUser) {
+                    await sock.sendMessage(chat, { text: "❌ Kisi ke message ko reply (mention) kar ke *.kick* likhein!" });
+                    return;
+                }
+
+                const groupMetadata = await sock.groupMetadata(chat);
+                const groupAdmins = groupMetadata.participants.filter(p => p.admin !== null).map(p => p.id);
+                const isSenderAdmin = groupAdmins.includes(sender);
+                const isBotAdmin = groupAdmins.includes(sock.user.id.split(':')[0] + '@s.whatsapp.net');
+
+                if (!isSenderAdmin) {
+                    await sock.sendMessage(chat, { text: "❌ Yeh command sirf Group Admins istemal kar sakte hain." });
+                    return;
+                }
+
+                if (!isBotAdmin) {
+                    await sock.sendMessage(chat, { text: "❌ Mujhe pehle Group Admin banayein taake main kisi ko remove kar sakoon." });
+                    return;
+                }
+
+                await sock.groupParticipantsUpdate(chat, [targetUser], "remove");
+                await sock.sendMessage(chat, { text: `🥾 @${targetUser.split('@')[0]} ko group se remove kar diya gaya hai.`, mentions: [targetUser] });
+
+            } catch (err) { 
+                console.log("Kick Error:", err); 
+            }
             return;
         }
 
@@ -144,8 +189,21 @@ async function startBot(configNumber) {
 }
 
 // =========================================================
-// ⚙️ BOT CONFIGURATION SETTINGS (EDIT HERE)
+// ⚙️ INTERACTIVE TERMINAL INPUT
 // =========================================================
-const TARGET_PHONE_NUMBER = "923105100656"; 
+const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout
+});
 
-startBot(TARGET_PHONE_NUMBER);
+console.log("\n[ SYSTEM INITIALIZED ]\n");
+rl.question('📱 Please enter your WhatsApp number (e.g., 923XXXXXXXXX): ', (number) => {
+    const cleanedNumber = number.replace(/[^0-9]/g, '');
+    if (cleanedNumber.length < 10) {
+        console.log("❌ Invalid number. Please restart and try again.");
+        rl.close();
+    } else {
+        startBot(cleanedNumber);
+        rl.close();
+    }
+});
